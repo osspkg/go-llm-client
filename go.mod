@@ -3,7 +3,7 @@ module go.osspkg.com/llm-client
 go 1.26.8
 
 require (
-	github.com/coder/websocket v1.8.15
+	github.com/coder/websocket v1.8.16
 	github.com/mailru/easyjson v0.9.2
 )
 
