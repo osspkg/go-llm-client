@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"strconv"
 	"strings"
 	"time"
 
@@ -112,10 +113,18 @@ func WithBaseURL(baseURL string) Option {
 
 func parseBaseURL(value string) (*url.URL, error) {
 	parsed, err := url.Parse(value)
-	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.User != nil {
+	if err != nil || parsed.Hostname() == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.User != nil || !validBaseURLPort(parsed.Port()) {
 		return nil, fmt.Errorf("%w: base url", llmerrors.ErrInvalidConfig)
 	}
 	return parsed, nil
+}
+
+func validBaseURLPort(port string) bool {
+	if port == "" {
+		return true
+	}
+	number, err := strconv.Atoi(port)
+	return err == nil && number >= 1 && number <= 65535
 }
 
 // WithAuthProvider configures per-request authentication headers.
@@ -525,6 +534,7 @@ func newHTTPError(response *http.Response, data []byte) error {
 		StatusCode: response.StatusCode,
 		RequestID:  response.Header.Get("x-request-id"),
 		Message:    http.StatusText(response.StatusCode),
+		RetryAfter: response.Header.Get("Retry-After"),
 	}
 	providerError := decodeProviderError(data)
 	output.ProviderCode = providerError.code

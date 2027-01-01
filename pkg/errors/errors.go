@@ -32,6 +32,9 @@ type HTTPError struct {
 	ProviderType string
 	Param        string
 	Message      string
+	// RetryAfter is the raw Retry-After response header value (delay-seconds or
+	// HTTP-date) without parsing. It is empty when the server omitted the header.
+	RetryAfter string
 }
 
 // Error implements error.

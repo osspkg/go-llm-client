@@ -243,7 +243,11 @@ The shared transport has dial, TLS handshake, response-header, request, stream,
 and body limits. Automatic retries are restricted to safe idempotent methods;
 generation, uploads, streaming, and WebSocket calls are not retried. Inspect
 failures with `errors.Is` and `errors.As` for validation, cancellation,
-protocol, decode, and `HTTPError` categories.
+protocol, decode, and `HTTPError` categories. `HTTPError` never retains the
+response body; besides `StatusCode`, `RequestID`, and provider error fields it
+exposes `RetryAfter`, the unparsed raw `Retry-After` response header (seconds
+or HTTP-date string) when present and an empty string otherwise. Parse it with
+`strconv.Atoi` or `http.ParseTime` when scheduling caller-side retries.
 
 ## Contract revisions and development
 

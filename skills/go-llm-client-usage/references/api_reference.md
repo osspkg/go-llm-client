@@ -77,6 +77,9 @@ Call `Close` on every path. After `Next` returns false, inspect `Err`. Use
 `stream.ForEach` for callback-style consumption. Use `errors.As` for
 `*errors.HTTPError`, `*errors.DecodeError`, `*errors.ValidationError`, and
 `*errors.CapabilityError`; use `errors.Is` for shared sentinel categories.
+`HTTPError` exposes `StatusCode`, `RequestID`, `ProviderCode`, `ProviderType`,
+`Param`, `Message`, and `RetryAfter` (the raw `Retry-After` response header,
+empty when absent; never includes the response body or credentials).
 
 ## Reference ownership
 

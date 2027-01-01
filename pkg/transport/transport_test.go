@@ -3,10 +3,15 @@ package transport_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
+	"slices"
+	"sort"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"go.osspkg.com/llm-client/pkg/auth"
@@ -127,6 +132,124 @@ func TestRequestMapsStatusAndBodyLimit(t *testing.T) {
 	_, err = client.Request(context.Background(), http.MethodGet, "/models", "models.list", nil, "")
 	if !errors.Is(err, llmerrors.ErrBodyTooLarge) {
 		t.Fatalf("error = %v", err)
+	}
+}
+
+func TestHTTPErrorRetryAfterHeader(t *testing.T) {
+	cases := []struct {
+		name  string
+		value string
+		want  string
+	}{
+		{name: "seconds", value: "17", want: "17"},
+		{name: "http-date", value: "Fri, 01 Jan 2027 00:00:00 GMT", want: "Fri, 01 Jan 2027 00:00:00 GMT"},
+		{name: "absent", want: ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			header := http.Header{"X-Request-Id": []string{"req-retry"}}
+			if tc.value != "" {
+				header.Set("Retry-After", tc.value)
+			}
+			client, err := transport.New("https://example.test/v1", transport.WithHTTPClient(&http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: http.StatusTooManyRequests, Header: header, Body: io.NopCloser(strings.NewReader(`{"error":{"type":"rate_limit_error","message":"retry later"}}`))}, nil
+			})}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertRequestRetryAfter(t, client, tc.want)
+			assertStreamRetryAfter(t, client, tc.want)
+		})
+	}
+}
+
+func assertRequestRetryAfter(t *testing.T, client *transport.Client, want string) {
+	t.Helper()
+	_, requestErr := client.Request(t.Context(), http.MethodPost, "/messages", "messages.create", nil, "")
+	httpErr := mustHTTPError(t, requestErr)
+	if httpErr.RetryAfter != want {
+		t.Errorf("request RetryAfter = %q, want %q", httpErr.RetryAfter, want)
+	}
+	if httpErr.Message != "retry later" {
+		t.Errorf("request Message = %q, want %q", httpErr.Message, "retry later")
+	}
+	const wantMessage = "llm client: http status 429: retry later"
+	if httpErr.Error() != wantMessage {
+		t.Errorf("Error() = %q, want unchanged format %q", httpErr.Error(), wantMessage)
+	}
+}
+
+func assertStreamRetryAfter(t *testing.T, client *transport.Client, want string) {
+	t.Helper()
+	streamBody, streamErr := client.Stream(t.Context(), http.MethodPost, "/messages", "messages.create_stream", nil, "application/json", "text/event-stream")
+	if streamBody != nil {
+		_ = streamBody.Close()
+		t.Fatal("expected nil body on non-2xx stream error")
+	}
+	httpErr := mustHTTPError(t, streamErr)
+	if httpErr.RetryAfter != want {
+		t.Errorf("stream RetryAfter = %q, want %q", httpErr.RetryAfter, want)
+	}
+}
+
+func mustHTTPError(t *testing.T, err error) *llmerrors.HTTPError {
+	t.Helper()
+	var httpErr *llmerrors.HTTPError
+	if !errors.As(err, &httpErr) {
+		t.Fatalf("error = %v, want HTTPError", err)
+	}
+	return httpErr
+}
+
+func TestHTTPErrorRetryAfterConcurrentIsolation(t *testing.T) {
+	const workers = 32
+	tokens := make(chan string, workers)
+	want := make([]string, 0, workers)
+	for i := 0; i < workers; i++ {
+		value := strconv.Itoa(i)
+		tokens <- value
+		want = append(want, value)
+	}
+	close(tokens)
+
+	client, err := transport.New("https://example.test/v1", transport.WithHTTPClient(&http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		value := <-tokens
+		header := http.Header{}
+		if value != "" {
+			header.Set("Retry-After", value)
+		}
+		return &http.Response{StatusCode: http.StatusTooManyRequests, Header: header, Body: io.NopCloser(strings.NewReader(`{"error":{"message":"limited"}}`))}, nil
+	})}))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got := make(chan string, workers)
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, reqErr := client.Request(t.Context(), http.MethodPost, "/messages", "messages.create", nil, "")
+			var httpErr *llmerrors.HTTPError
+			if !errors.As(reqErr, &httpErr) {
+				got <- "unexpected-error-type:" + fmt.Sprint(reqErr)
+				return
+			}
+			got <- httpErr.RetryAfter
+		}()
+	}
+	wg.Wait()
+	close(got)
+
+	results := make([]string, 0, workers)
+	for value := range got {
+		results = append(results, value)
+	}
+	sort.Strings(results)
+	sort.Strings(want)
+	if !slices.Equal(results, want) {
+		t.Fatalf("RetryAfter values = %v, want %v", results, want)
 	}
 }
 

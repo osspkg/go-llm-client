@@ -242,7 +242,11 @@ tool input и документированные union payloads.
 stream и body. Автоматические retries разрешены только для безопасных
 идемпотентных методов; generation, uploads, streaming и WebSocket не повторяются.
 Через `errors.Is` и `errors.As` можно различить validation, cancellation,
-protocol, decode и `HTTPError`.
+protocol, decode и `HTTPError`. `HTTPError` не сохраняет тело ответа; помимо
+`StatusCode`, `RequestID` и полей ошибки провайдера в нём доступен `RetryAfter` —
+исходное нераспарсенное значение заголовка `Retry-After` (секунды или строка
+HTTP-date), если сервер его прислал, иначе пустая строка. Для собственных
+повторных попыток его можно разобрать через `strconv.Atoi` или `http.ParseTime`.
 
 ## Версии контрактов и разработка
 

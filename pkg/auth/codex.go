@@ -58,6 +58,9 @@ var (
 type CodexHTTPError struct {
 	Operation  string
 	StatusCode int
+	// RetryAfter is the raw Retry-After response header value (delay-seconds or
+	// HTTP-date) without parsing. It is empty when the server omitted the header.
+	RetryAfter string
 }
 
 // Error implements error.
@@ -606,7 +609,7 @@ func (authenticator *CodexDeviceAuth) post(ctx context.Context, operation, endpo
 		return nil, fmt.Errorf("read codex %s response: %w", operation, readErr)
 	}
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
-		return nil, &CodexHTTPError{Operation: operation, StatusCode: response.StatusCode}
+		return nil, &CodexHTTPError{Operation: operation, StatusCode: response.StatusCode, RetryAfter: response.Header.Get("Retry-After")}
 	}
 	return data, nil
 }

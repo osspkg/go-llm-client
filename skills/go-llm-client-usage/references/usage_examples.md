@@ -216,6 +216,10 @@ session.
 var httpErr *llmerrors.HTTPError
 if errors.As(err, &httpErr) {
 	fmt.Println(httpErr.StatusCode, httpErr.RequestID)
+	if httpErr.RetryAfter != "" {
+		// Raw Retry-After header (seconds or HTTP-date); parse before backoff.
+		fmt.Println("retry-after:", httpErr.RetryAfter)
+	}
 }
 
 if errors.Is(err, llmerrors.ErrBodyTooLarge) {
